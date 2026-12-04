@@ -1,0 +1,11 @@
+target/
+*.log
+.idea/
+*.iml
+.DS_Store
+
+# orchestrator build output and run records (audit trails, state, reports)
+orchestrator/build/
+orchestrator/runs/
+
+*.pdf

@@ -1,0 +1,93 @@
+# Quality gates. Every gate fails the build; none is advisory.
+# The orchestrator's `defer-to-ci` fallback checks that this file runs `mvn -B verify`
+# before it will accept a deferred local gate - keep that command here.
+name: ci
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Unit + integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      # Unit tests (surefire) and Testcontainers integration tests (failsafe) against real
+      # Postgres and Redis. Docker is available on GitHub-hosted Ubuntu runners.
+      - name: Test
+        run: mvn -B verify
+      - name: Verification harness (until mvn verify has a green history; then delete tools/verify)
+        run: |
+          javac -d "$RUNNER_TEMP/harness" tools/verify/Harness.java
+          java -cp "$RUNNER_TEMP/harness" Harness
+      - name: Coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco
+          path: target/site/jacoco/
+          if-no-files-found: ignore
+
+  static-analysis:
+    name: SpotBugs + FindSecBugs
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: SpotBugs (fails on any finding)
+        run: mvn -B compile spotbugs:check
+
+  dependency-scan:
+    name: OWASP dependency-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Dependency vulnerabilities (fails on CVSS >= 7)
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: mvn -B dependency-check:check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dependency-check
+          path: target/dependency-check-report.*
+          if-no-files-found: ignore
+
+  orchestrator:
+    name: SDLC orchestrator self-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Orchestrator test suite
+        run: sh orchestrator/orchestrate.sh test
